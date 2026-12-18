@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Attendance</title>
+<style>
+:root{--bg:#F6F7FB;--c:#fff;--t:#1B2030;--m:#5A6275;--a:#2F5BEA;--ok:#1A7F4B;--bad:#B42318;--l:#E1E5EF}
+@media(prefers-color-scheme:dark){:root{--bg:#12141B;--c:#1C2030;--t:#EEF0F7;--m:#A4ABBF;--a:#7C9BFF;--ok:#4CC38A;--bad:#FF8A7A;--l:#2B3045}}
+body{margin:0;background:var(--bg);color:var(--t);font:16px/1.45 system-ui,sans-serif}main{max-width:560px;margin:auto;padding:16px}
+.card{background:var(--c);border-radius:14px;padding:16px;margin-bottom:12px}h1,h2{margin:0 0 8px}h1{font-size:22px}h2{font-size:17px}.m{color:var(--m);font-size:14px}
+input,textarea,select{width:100%;box-sizing:border-box;margin:4px 0;padding:11px;border:1px solid var(--l);border-radius:10px;background:var(--bg);color:var(--t);font:inherit}
+button{min-height:46px;padding:0 14px;border:0;border-radius:12px;background:var(--a);color:#0B1020;font:700 15px inherit;margin:3px 0}
+button.g{background:none;border:1px solid var(--l);color:var(--t)}button.ok{background:var(--ok)}button.bad{background:var(--bad)}.r{display:flex;gap:8px}.r>*{flex:1}
+.li{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-top:1px solid var(--l)}.big{font-size:30px;font-weight:800;text-align:center}.low{color:var(--bad)}
+nav{display:flex;gap:6px;margin:10px 0}nav button{flex:1;background:var(--c);color:var(--t);border:1px solid var(--l)}nav .on{background:var(--a);color:#0B1020}
+</style></head><body><main><h1>Voice Attendance</h1><div class="m" id="msg"></div><div id="v"></div></main>
+<script>
+const $=s=>document.querySelector(s),E=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=async(p,o={})=>{const r=await fetch('/api/'+p,o),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j};
+const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+let S={role:null,in:false,cls:[],cid:null,st:[],tab:'stu',R:null,rep:null,busy:false,sd:null,all:[]};
+const say=t=>$('#msg').textContent=t||'';
+async function wav(ms,vad){const m=await navigator.mediaDevices.getUserMedia({audio:true}),x=new AudioContext(),s=x.createMediaStreamSource(m),p=x.createScriptProcessor(4096,1,1),ch=[];
+ p.onaudioprocess=e=>ch.push(new Float32Array(e.inputBuffer.getChannelData(0)));s.connect(p);p.connect(x.destination);
+ await new Promise(r=>{const t0=Date.now();let sp=false,last=0;const iv=setInterval(()=>{const n=Date.now(),c=ch[ch.length-1];if(vad&&c){let q=0;for(let i=0;i<c.length;i++)q+=c[i]*c[i];if(Math.sqrt(q/c.length)>0.02){sp=true;last=n}}if(n-t0>=ms||(vad&&sp&&n-last>700&&n-t0>1000)){clearInterval(iv);r()}},100)});m.getTracks().forEach(t=>t.stop());p.disconnect();const sr=x.sampleRate;x.close();
+ const n=ch.reduce((a,c)=>a+c.length,0),f=new Float32Array(n);let o=0;ch.forEach(c=>{f.set(c,o);o+=c.length});
+ const k=Math.round(sr/16000),L=Math.floor(n/k),b=new DataView(new ArrayBuffer(44+L*2)),w=(i,t)=>[...t].forEach((c,j)=>b.setUint8(i+j,c.charCodeAt(0)));
+ w(0,'RIFF');b.setUint32(4,36+L*2,true);w(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,16000,true);b.setUint32(28,32000,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,'data');b.setUint32(40,L*2,true);
+ for(let i=0;i<L;i++){let a=0;for(let j=0;j<k;j++)a+=f[i*k+j];b.setInt16(44+i*2,Math.max(-1,Math.min(1,a/k))*32767,true)}return new Blob([b],{type:'audio/wav'})}
+async function load(){
+ if(S.role=='stu'){S.sd=await api('student/me');S.all=await api('public/classes')}
+ else{S.cls=await api('classes');if(S.cid)S.st=await api(`classes/${S.cid}/students`)}
+ draw()}
+function draw(){const v=$('#v');
+ if(!S.in&&!S.role){v.innerHTML=`${S.done?`<div class="card"><b style="color:var(--ok)">${E(S.done)}</b></div>`:''}
+ <div class="card"><h2>I am a Student</h2><div class="m">Register, join your class and record your voice (one time).</div><button data-a="role" data-t="stu" style="width:100%;height:64px;font-size:18px">Student</button></div>
+ <div class="card"><h2>I am a Faculty</h2><div class="m">Login and take attendance.</div><button data-a="role" data-t="fac" class="ok" style="width:100%;height:64px;font-size:18px">Faculty</button></div>`;return}
+ if(!S.in){v.innerHTML=`${S.done?`<div class="card"><b style="color:var(--ok)">${E(S.done)}</b></div>`:''}<button class="g" data-a="home">← Back</button>
+ <div class="card"><h2>${S.role=='stu'?'Student login':'Faculty login'}</h2>${S.role=='stu'?'<input id="ro" placeholder="Roll number"><input id="nm" placeholder="Name (only for first-time register)">':'<input id="u" placeholder="Username (your name)">'}
+ <input id="p" type="password" placeholder="Password (6+ characters)"><div class="r"><button data-a="login">Login</button><button class="g" data-a="reg">Register</button></div></div>`;return}
+ if(S.role=='stu'){const d=S.sd;v.innerHTML=`<div class="card"><h2>${E(d.roll)} · ${E(d.name)}</h2><div class="m">Voice samples saved: ${d.samples}/3</div>
+ <h2>Step 2: Record voice</h2><p class="m">Go to a quiet place. Tap Record, then say “Present madam” clearly. Do this 3 times.</p><button data-a="rec" style="width:100%" ${S.busy?'disabled':''}>${S.busy?'Recording…':'Record voice'}</button></div>
+ <div class="card"><h2>Step 1: Select your faculty and class</h2><select id="jc">${S.all.map(c=>`<option value="${c.id}">${E(c.fac)} · ${E(c.name)}</option>`).join('')||'<option>No classes yet</option>'}</select>
+ <button data-a="join" style="width:100%">Join class</button><div class="m">Joined: ${d.classes.map(E).join(', ')||'none yet'}</div></div><button class="g" data-a="out">Logout</button>`;return}
+ let h=`<div class="card"><select id="cs"><option value="">Select class…</option>${S.cls.map(c=>`<option value="${c.id}" ${c.id==S.cid?'selected':''}>${E(c.name)}</option>`).join('')}</select>
+ <div class="r"><input id="nc" placeholder="New class name"><button data-a="nc">Add class</button></div><button class="g" data-a="out">Logout</button></div>`;
+ if(S.cid){h+=`<nav>${[['stu','Students'],['call','Roll-call'],['rep','Reports']].map(t=>`<button data-a="tab" data-t="${t[0]}" class="${S.tab==t[0]?'on':''}">${t[1]}</button>`).join('')}</nav>`;
+  if(S.tab=='stu')h+=`<div class="card"><h2>Students in this class</h2><div class="m">Students join from their own login and record their voice.</div>${S.st.map(s=>`<div class="li"><span>${E(s.roll)} ${E(s.name)}</span><span class="m">${s.samples?'voice ✓':'no voice'}</span></div>`).join('')||'<p class="m">No students yet.</p>'}<button class="g" data-a="ref">Refresh</button></div>`;
+  if(S.tab=='call'){const R=S.R;if(!R)h+=`<div class="card"><button data-a="start" style="width:100%">Start roll-call</button></div>`;
+   else{const s=S.st[R.i];if(!s)h+=`<div class="card"><h2>Done</h2><p>${Object.values(R.m).filter(x=>x=='P').length} present of ${S.st.length}</p><button class="ok" data-a="save">Save attendance</button></div>`;
+   else h+=`<div class="card"><div class="m">${R.i+1} of ${S.st.length}</div><div class="big">${E(s.roll)}</div><div class="big" style="font-size:20px">${E(s.name)}</div><p class="m" style="text-align:center">${S.busy?'Listening… student says “Present madam”':'Tap Retry, or mark manually'}</p>
+   <div class="r"><button data-a="${S.busy?'pause':'ver'}">${S.busy?'Pause':'Retry'}</button><button class="ok" data-a="P">Present</button><button class="bad" data-a="A">Absent</button></div><button class="g" data-a="bk">Back</button></div>`}}
+  if(S.tab=='rep'&&S.rep)h+=`<div class="card"><h2>Attendance % (${S.rep.sessions} sessions)</h2>${S.rep.report.map(r=>`<div class="li"><span>${E(r.roll)} ${E(r.name)}</span><b class="${r.pct<75?'low':''}">${r.pct}%${r.pct<75?' ⚠':''}</b></div>`).join('')}<a href="/api/classes/${S.cid}/csv"><button style="width:100%">Download CSV</button></a></div>`}
+ v.innerHTML=h}
+$('#v').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;say();
+ try{
+ if(a=='role'){S.role=b.dataset.t;S.done='';draw()}
+ if(a=='home'){S.role=null;draw()}
+ if(a=='login'||a=='reg'){const g=a=='reg';if(S.role=='stu')await post('student/auth',{roll:$('#ro').value,name:$('#nm').value,pass:$('#p').value,register:g});else await post('auth',{user:$('#u').value,pass:$('#p').value,register:g});S.in=true;S.done='';await load()}
+ if(a=='out'){await post('logout',{});S={role:null,in:false,cls:[],cid:null,st:[],tab:'stu',R:null,rep:null,busy:false,sd:null,all:[]};draw()}
+ if(a=='rec'){S.busy=true;draw();say('Recording… say “Present madam”');try{const w=await wav(2500),r=await api('student/enroll',{method:'POST',body:w});say('Saved sample '+r.samples+'/3')}finally{S.busy=false}await load();await fin()}
+ if(a=='join'){await post('student/join',{cid:+$('#jc').value});say('Joined');await load();await fin()}
+ if(a=='nc'){await post('classes',{name:$('#nc').value});await load()}
+ if(a=='ref')await load();
+ if(a=='tab'){S.tab=b.dataset.t;if(S.tab=='rep')S.rep=await api(`classes/${S.cid}/sessions`);if(S.tab!='call')S.R=null;await load()}
+ if(a=='start'){await load();S.R={i:0,m:{}};S.paused=false;S.tok=0;draw();auto()}
+ if(a=='P'||a=='A')mark(a);
+ if(a=='bk'){S.tok=(S.tok|0)+1;if(S.R.i>0)S.R.i--;else S.R=null;draw();auto()}
+ if(a=='save'){await post(`classes/${S.cid}/sessions`,{marks:S.R.m});S.R=null;S.tab='rep';S.rep=await api(`classes/${S.cid}/sessions`);draw()}
+ if(a=='ver'){S.paused=false;auto()}
+ if(a=='pause'){S.paused=true;S.tok=(S.tok|0)+1;say('Paused. Mark manually or tap Retry.')}
+ }catch(er){S.busy=false;say(er.message);draw()}};
+async function fin(){const d=S.sd;if(S.role=='stu'&&d&&d.samples>=3&&d.classes.length){const n=d.roll;await post('logout',{});S={role:null,in:false,cls:[],cid:null,st:[],tab:'stu',R:null,rep:null,busy:false,sd:null,all:[],done:n+': voice submitted successfully. You are logged out. Faculty will take attendance separately.'};draw()}}
+function mark(v){S.tok=(S.tok|0)+1;S.R.m[S.st[S.R.i].roll]=v;S.R.i++;draw();auto()}
+async function auto(){if(!S.R||S.paused||S.busy)return;const s=S.st[S.R.i];if(!s)return;const tk=S.tok|0;S.busy=true;draw();
+ let r,err;try{r=await api('verify/'+s.id,{method:'POST',body:await wav(5000,true)})}catch(e){err=e.message}
+ S.busy=false;if(!S.R||tk!==(S.tok|0)){if(S.R&&!S.paused)auto();else draw();return}
+ if(r&&r.match){say(s.roll+' present ('+Math.round(r.score*100)+'%)');mark('P');return}
+ say(err?err+'. Madam: mark manually or Retry.':'Match only '+Math.round(r.score*100)+'%. Madam: mark manually or Retry.');draw()}
+document.addEventListener('change',async e=>{if(e.target.id=='cs'){S.cid=+e.target.value||null;S.R=null;if(S.cid)S.st=await api(`classes/${S.cid}/students`);draw()}});
+api('me').then(r=>{if(!r.ok&&location.hash=='#student')S.role='stu';if(!r.ok&&location.hash=='#faculty')S.role='fac';S.in=r.ok;if(r.ok)S.role=r.role;return r.ok?load():draw()});
+</script></body></html>

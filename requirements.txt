@@ -1,0 +1,5 @@
+flask==3.0.3
+gunicorn==22.0.0
+numpy<2
+soundfile
+Resemblyzer==0.1.4
